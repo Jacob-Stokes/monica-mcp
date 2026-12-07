@@ -121,3 +121,49 @@ test("reference names: case and underscores don't matter, and unknown names list
   assert.equal((await r.contactFieldType("EMAIL")).id, 1);
   await assert.rejects(r.relationshipType("nemesis"), /no relationship type "nemesis". Choose one of: bestfriend, parent/);
 });
+
+test("pets, emotions and life events: names to Monica's fixed ids", async () => {
+  const { fixedId, PET_CATEGORIES, EMOTIONS, LIFE_EVENT_TYPES } = await import("../dist/resolve.js");
+  assert.equal(PET_CATEGORIES.length, 11);
+  assert.equal(EMOTIONS.length, 133);
+  assert.equal(LIFE_EVENT_TYPES.length, 43);
+  assert.equal(fixedId(PET_CATEGORIES, "pet type", "Dog"), 4);
+  assert.equal(fixedId(PET_CATEGORIES, "pet type", "small animal"), 10);
+  assert.equal(fixedId(EMOTIONS, "emotion", "relief"), 48);
+  assert.equal(fixedId(EMOTIONS, "emotion", "dread"), 133);
+  assert.equal(fixedId(LIFE_EVENT_TYPES, "life event type", "New job"), 1);
+  assert.equal(fixedId(LIFE_EVENT_TYPES, "life event type", "moved"), 18);
+  assert.equal(fixedId(LIFE_EVENT_TYPES, "life event type", "first_kiss"), 43);
+  assert.throws(() => fixedId(PET_CATEGORIES, "pet type", "dragon"), /no pet type "dragon". Choose one of: reptile, bird/);
+});
+
+test("life events: a date can be a year or a month", async () => {
+  const { lifeEventDate } = await import("../dist/tools/people.js");
+  assert.deepEqual(lifeEventDate("2019"), { happened_at: "2019-01-01", happened_at_month_unknown: true, happened_at_day_unknown: true });
+  assert.deepEqual(lifeEventDate("2019-06"), { happened_at: "2019-06-01", happened_at_month_unknown: false, happened_at_day_unknown: true });
+  assert.deepEqual(lifeEventDate("2019-06-15"), { happened_at: "2019-06-15", happened_at_month_unknown: false, happened_at_day_unknown: false });
+});
+
+test("contact_info adds a pet and a life event, activities take emotions", async () => {
+  const sent = [];
+  const monica = {
+    async req(method, path, body) {
+      sent.push({ method, path, body });
+      return { data: { id: 7, ...body, contact: { id: 5, complete_name: "Elia Mitchell" } } };
+    },
+  };
+  const ctx = { monica, resolve: { contact: async () => ({ id: 5, name: "Elia Mitchell" }), contacts: async () => [{ id: 5 }] } };
+  const tool = (n) => TOOLS.find((t) => t.name === n);
+  const run = (n, input) => tool(n).handler(ctx, tool(n).input.parse(input));
+  await run("monica_contact_info", { action: "add", kind: "pet", contact: "Elia", type: "dog", name: "Daisy" });
+  assert.deepEqual(sent.pop(), { method: "POST", path: "/pets", body: { contact_id: 5, pet_category_id: 4, name: "Daisy" } });
+  await run("monica_contact_info", { action: "add", kind: "life_event", contact: "Elia", type: "moved", date: "2024-03", name: "Moved to Ottawa" });
+  assert.deepEqual(sent.pop().body, {
+    contact_id: 5, life_event_type_id: 18, name: "Moved to Ottawa", note: null, has_reminder: false,
+    happened_at: "2024-03-01", happened_at_month_unknown: false, happened_at_day_unknown: true,
+  });
+  await assert.rejects(run("monica_contact_info", { action: "remove", kind: "pet", id: 7 }), /confirm: true/);
+  await run("monica_activities", { action: "create", contacts: ["Elia"], summary: "Dinner", date: "2026-12-05", emotions: ["joy", "Relief"] });
+  assert.deepEqual(sent.pop().body.emotions, [24, 48]);
+  await assert.rejects(run("monica_activities", { action: "create", contacts: ["Elia"], summary: "x", emotions: ["meh"] }), /no emotion "meh"/);
+});

@@ -86,7 +86,13 @@ export const activity = (a: any) =>
     summary: a.summary,
     description: a.description,
     with: (a.attendees?.contacts ?? []).map(who),
+    emotions: (a.emotions ?? []).map((e: any) => e.name),
   });
+
+export const pet = (p: any) => clean({ id: p.id, contact: who(p.contact), name: p.name, type: p.pet_category?.name });
+
+export const lifeEvent = (l: any) =>
+  clean({ id: l.id, contact: who(l.contact), type: l.life_event_type?.default_life_event_type_key ?? l.life_event_type?.name, name: l.name, note: l.note, date: day(l.happened_at) });
 
 export const call = (c: any) => clean({ id: c.id, contact: who(c.contact), date: day(c.called_at), content: c.content, contact_called: c.contact_called });
 
