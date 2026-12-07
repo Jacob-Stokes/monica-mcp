@@ -117,6 +117,27 @@ try {
     const r = await call("monica_contact_info", { action: "remove", kind: "tag", contact: A, tags: [`poet-${run}`] });
     expect(r.tags.length === 1, JSON.stringify(r));
   });
+  await check("contact_info pets add / update / list / remove", async () => {
+    const p = await call("monica_contact_info", { action: "add", kind: "pet", contact: A, type: "dog", name: "Babbage" });
+    expect(p.type === "dog" && p.name === "Babbage", JSON.stringify(p));
+    const u = await call("monica_contact_info", { action: "update", kind: "pet", id: p.id, type: "cat" });
+    expect(u.type === "cat" && u.name === "Babbage", JSON.stringify(u));
+    expect((await call("monica_contacts", { action: "get", contact: A })).pets.length === 1, "get includes pets");
+    await call("monica_contact_info", { action: "remove", kind: "pet", id: p.id, confirm: true });
+    expect((await call("monica_contact_info", { action: "list", kind: "pet", contact: A })).pets.length === 0, "removed");
+  });
+  await check("contact_info life event known to the month / update / remove", async () => {
+    const l = await call("monica_contact_info", { action: "add", kind: "life_event", contact: A, type: "new job", date: "2019-06", name: "Analytical Engine notes" });
+    expect(l.type === "new_job" && l.date === "2019-06-01", JSON.stringify(l));
+    const u = await call("monica_contact_info", { action: "update", kind: "life_event", id: l.id, note: "With Charles" });
+    expect(u.note === "With Charles" && u.name === "Analytical Engine notes" && u.date === "2019-06-01", JSON.stringify(u));
+    expect((await call("monica_contact_info", { action: "list", kind: "life_event", contact: A })).life_events.length === 1, "list");
+    await call("monica_contact_info", { action: "remove", kind: "life_event", id: l.id, confirm: true });
+  });
+  await check("contacts food preferences", async () => {
+    const c = await call("monica_contacts", { action: "update", contact: A, food_preferences: "No mutton" });
+    expect(c.food_preferences === "No mutton", JSON.stringify(c).slice(0, 300));
+  });
   await check("removing without confirm is refused", () => expectError("monica_contact_info", { action: "remove", kind: "field", id: 1 }, /confirm/));
 
   // relationships
@@ -146,6 +167,13 @@ try {
     const u = await call("monica_activities", { action: "update", id: a.id, summary: "Engine demo, round two" });
     expect(u.with.length === 2 && u.type === "ate at a restaurant" && u.date === "2026-09-01", JSON.stringify(u));
     expect((await call("monica_activities", { action: "list", contact: B })).activities.length === 1, "list");
+  });
+  await check("activities with emotions, kept when an update leaves them out", async () => {
+    const a = await call("monica_activities", { action: "create", contacts: [B], summary: "Soirée", emotions: ["joy", "relief"] });
+    expect(a.emotions.join() === "joy,relief", JSON.stringify(a));
+    const u = await call("monica_activities", { action: "update", id: a.id, summary: "Soirée, again" });
+    expect(u.emotions.join() === "joy,relief", JSON.stringify(u));
+    await call("monica_activities", { action: "delete", id: a.id, confirm: true });
   });
   await check("calls create / update", async () => {
     const c = await call("monica_calls", { action: "create", contact: A, content: "Talked about looms" });

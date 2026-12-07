@@ -16,6 +16,7 @@ const Profile = {
   description: z.string().max(1000).nullable().optional().describe("A short line about them"),
   job: z.string().max(255).nullable().optional(),
   company: z.string().max(255).nullable().optional(),
+  food_preferences: z.string().max(65535).nullable().optional().describe("What they like to eat, and what they can't or won't"),
   how_you_met: z.string().max(1000).nullable().optional().describe("How you met: the story"),
   met_through: Contact.nullable().optional().describe("Who introduced you: a contact's name or id"),
   first_met: z
@@ -30,8 +31,8 @@ const Profile = {
 };
 
 const Include = z
-  .array(z.enum(["fields", "notes", "activities", "reminders", "tasks", "calls", "conversations", "gifts", "debts"]))
-  .default(["fields", "notes", "activities", "reminders"])
+  .array(z.enum(["fields", "notes", "activities", "reminders", "tasks", "calls", "conversations", "gifts", "debts", "pets", "life_events"]))
+  .default(["fields", "notes", "activities", "reminders", "pets", "life_events"])
   .describe("What to add to the profile (5 most recent of each)");
 
 export const ContactsInput = z.discriminatedUnion("action", [
@@ -102,8 +103,9 @@ async function applyProfile(ctx: Ctx, body: Record<string, any>, input: any) {
   }
 }
 
-// job, company and how you met have endpoints of their own
+// job, company, food preferences and how you met have endpoints of their own
 async function extras(ctx: Ctx, id: number, input: any) {
+  if (input.food_preferences !== undefined) await ctx.monica.req("PUT", `/contacts/${id}/food`, { food_preferences: input.food_preferences });
   if (input.job !== undefined || input.company !== undefined) {
     const cur = (await ctx.monica.req("GET", `/contacts/${id}`)).data.information?.career ?? {};
     await ctx.monica.req("PUT", `/contacts/${id}/work`, {
@@ -148,6 +150,10 @@ async function extras(ctx: Ctx, id: number, input: any) {
 const SORT = { recently_added: "-created_at", recently_updated: "-updated_at" } as const;
 
 async function recent(ctx: Ctx, id: number, kind: string) {
+  // no paging or sorting for these, and life events only per account
+  if (kind === "pets") return (await ctx.monica.list(`/contacts/${id}/pets`)).map((x: any) => ({ ...f.pet(x), contact: undefined }));
+  if (kind === "life_events")
+    return (await ctx.monica.list("/lifeevents")).filter((x: any) => x.contact?.id === id).map((x: any) => ({ ...f.lifeEvent(x), contact: undefined }));
   const path = { fields: "contactfields", notes: "notes", activities: "activities", reminders: "reminders", tasks: "tasks", calls: "calls", conversations: "conversations", gifts: "gifts", debts: "debts" }[kind]!;
   const page = await ctx.monica.page(`/contacts/${id}/${path}`, { limit: kind === "fields" ? 50 : 5, sort: kind === "fields" ? undefined : "-created_at" });
   const fmt: Record<string, (x: any) => any> = {
@@ -166,7 +172,7 @@ export const contactsTool = tool({
     "People in Monica, the personal CRM. Actions:",
     "• search — find contacts by name, nickname, email or other text. Start here when a person is mentioned.",
     "• list — browse all contacts, a page at a time.",
-    "• get — one contact's profile (birthdate, job, how you met, addresses, relationships, tags) plus their contact details, recent notes, activities and reminders; choose more with include.",
+    "• get — one contact's profile (birthdate, job, food preferences, how you met, addresses, relationships, tags) plus their contact details, recent notes, activities, reminders, pets and life events; choose more with include.",
     "• create — add a contact. Only first_name is required.",
     "• update — change any profile field; fields left out are kept, null clears one.",
     "• delete — remove a contact and everything attached to it (confirm: true).",

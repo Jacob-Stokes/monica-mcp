@@ -8,6 +8,42 @@ export type Ref = string | number;
 
 const norm = (s: string) => s.trim().toLowerCase().replace(/[\s_]+/g, " ");
 
+// Lists Monica 4's API can't return. An item's id is its position, from 1.
+// Pet categories and emotions are the same on every install.
+export const PET_CATEGORIES = "reptile bird cat dog fish hamster horse rabbit rat small_animal other".split(" ");
+export const EMOTIONS = (
+  "adoration affection love fondness liking attraction caring tenderness compassion sentimentality arousal desire lust passion infatuation longing " +
+  "amusement bliss cheerfulness gaiety glee jolliness joviality joy delight enjoyment gladness happiness jubilation elation satisfaction ecstasy euphoria " +
+  "enthusiasm zeal zest excitement thrill exhilaration contentment pleasure pride pleasure eagerness hope enthrallment rapture relief " +
+  "amazement surprise astonishment aggravation irritation agitation annoyance grouchiness grumpiness exasperation frustration " +
+  "anger rage outrage fury wrath hostility ferocity bitterness hate loathing scorn spite vengefulness dislike resentment disgust revulsion contempt envy jealousy " +
+  "agony suffering hurt anguish depression despair hopelessness gloom glumness sadness unhappiness grief sorrow woe misery melancholy dismay disappointment displeasure " +
+  "guilt shame regret remorse alienation isolation neglect loneliness rejection homesickness defeat dejection insecurity embarrassment humiliation insult pity sympathy " +
+  "alarm shock fear fright horror terror panic hysteria mortification anxiety nervousness tenseness uneasiness apprehension worry distress dread"
+).split(" ");
+// ponytail: life event types belong to an account, and these are the ids
+// Monica gives the first account on an install (a self-hosted owner's). On
+// any other account Monica answers 404 rather than filing the wrong type.
+// Upgrade path: look them up once Monica's API lists them.
+export const LIFE_EVENT_TYPES = (
+  "new_job retirement new_school study_abroad volunteer_work published_book_or_paper military_service " +
+  "new_relationship engagement marriage anniversary expecting_a_baby new_child new_family_member new_pet end_of_relationship loss_of_a_loved_one " +
+  "moved bought_a_home home_improvement holidays new_vehicle new_roommate " +
+  "overcame_an_illness quit_a_habit new_eating_habits weight_loss wear_glass_or_contact broken_bone removed_braces surgery dentist " +
+  "new_sport new_hobby new_instrument new_language tattoo_or_piercing new_license travel achievement_or_award changed_beliefs first_word first_kiss"
+).split(" ");
+
+// The id of a name in one of the lists above
+export function fixedId(list: string[], what: string, ref: Ref): number {
+  if (typeof ref === "number" || /^\d+$/.test(String(ref))) {
+    const id = Number(ref);
+    if (id >= 1 && id <= list.length) return id;
+  }
+  const i = list.findIndex((x) => norm(x) === norm(String(ref)));
+  if (i < 0) throw new Error(`no ${what} "${ref}". Choose one of: ${[...new Set(list)].join(", ")}`);
+  return i + 1;
+}
+
 export class Resolver {
   private catalogs = new Map<string, Promise<any[]>>();
   // names already resolved to a contact, for a few minutes: saves a search

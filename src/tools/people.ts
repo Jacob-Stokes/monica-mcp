@@ -2,38 +2,46 @@
 
 import { z } from "zod";
 import * as f from "../format.js";
-import { Confirm, Contact, Day, Id, Limit, today, tool, WRITES } from "./common.js";
+import { Confirm, Contact, type Ctx, Day, Id, Limit, today, tool, WRITES } from "./common.js";
+import { EMOTIONS, fixedId, LIFE_EVENT_TYPES, PET_CATEGORIES } from "../resolve.js";
+
+// Life events can be known to the year or month only
+const LifeEventDate = z.string().regex(/^\d{4}(-\d{2}(-\d{2})?)?$/, "use YYYY-MM-DD, YYYY-MM or YYYY");
 
 export const contactInfoTool = tool({
   name: "monica_contact_info",
   description: [
-    "A contact's details: contact fields (email, phone, social profiles…), postal addresses, and tags. Choose kind, then:",
-    "• list — the contact's fields, addresses or tags.",
-    "• add — a field (type by name, e.g. Email, Phone, Instagram, plus value), an address, or tags (by name; new tags are created).",
-    "• update — a field or address by its id.",
-    "• remove — a field or address by id, or tags from the contact by name (confirm: true for fields and addresses).",
+    "A contact's details: contact fields (email, phone, social profiles…), postal addresses, tags, pets and life events. Choose kind, then:",
+    "• list — the contact's fields, addresses, tags, pets or life events.",
+    "• add — a field (type by name, e.g. Email, Phone, Instagram, plus value), an address, tags (by name; new tags are created), a pet (type, e.g. dog, and its name) or a life event (type, date, optional name and note).",
+    "• update — a field, address, pet or life event by its id.",
+    "• remove — a field, address, pet or life event by id, or tags from the contact by name (confirm: true, except for tags).",
     "Field types: monica_reference kind=contact_field_types; new types can be added there.",
+    `Pet types: ${PET_CATEGORIES.join(", ")}.`,
+    `Life event types: ${LIFE_EVENT_TYPES.join(", ")}.`,
   ].join(" "),
   input: z.discriminatedUnion("action", [
-    z.object({ action: z.literal("list"), kind: z.enum(["field", "address", "tag"]), contact: Contact }),
+    z.object({ action: z.literal("list"), kind: z.enum(["field", "address", "tag", "pet", "life_event"]), contact: Contact }),
     z.object({
       action: z.literal("add"),
-      kind: z.enum(["field", "address", "tag"]),
+      kind: z.enum(["field", "address", "tag", "pet", "life_event"]),
       contact: Contact,
-      type: z.string().optional().describe("field: its type, e.g. Email, Phone, Telegram"),
+      type: z.string().optional().describe("field: its type, e.g. Email, Phone, Telegram; pet: e.g. dog, cat; life_event: e.g. new_job, moved, marriage"),
       value: z.string().max(255).optional().describe("field: the email address, number, handle…"),
-      name: z.string().max(255).optional().describe("address: a label, e.g. Home"),
+      name: z.string().max(255).optional().describe("address: a label, e.g. Home; pet: its name; life_event: a short title"),
       street: z.string().max(255).optional(),
       city: z.string().max(255).optional(),
       province: z.string().max(255).optional(),
       postal_code: z.string().max(255).optional(),
       country: z.string().optional().describe("address: country name or ISO code, e.g. GB"),
       tags: z.array(z.string().min(1).max(255)).optional().describe("tag: tag names"),
+      date: LifeEventDate.optional().describe("life_event: when, YYYY-MM-DD, YYYY-MM or YYYY; today by default"),
+      note: z.string().max(65535).optional().describe("life_event: details"),
     }),
     z.object({
       action: z.literal("update"),
-      kind: z.enum(["field", "address"]),
-      id: Id("field or address"),
+      kind: z.enum(["field", "address", "pet", "life_event"]),
+      id: Id("field, address, pet or life event"),
       type: z.string().optional(),
       value: z.string().max(255).optional(),
       name: z.string().max(255).optional(),
@@ -42,14 +50,16 @@ export const contactInfoTool = tool({
       province: z.string().max(255).optional(),
       postal_code: z.string().max(255).optional(),
       country: z.string().optional(),
+      date: LifeEventDate.optional(),
+      note: z.string().max(65535).nullable().optional(),
     }),
     z.object({
       action: z.literal("remove"),
-      kind: z.enum(["field", "address", "tag"]),
-      id: z.number().int().min(1).optional().describe("field or address: its id"),
+      kind: z.enum(["field", "address", "tag", "pet", "life_event"]),
+      id: z.number().int().min(1).optional().describe("field, address, pet or life event: its id"),
       contact: Contact.optional().describe("tag: the contact to untag"),
       tags: z.array(z.string().min(1)).optional().describe("tag: tag names to remove"),
-      confirm: z.literal(true).optional().describe("field or address: must be true"),
+      confirm: z.literal(true).optional().describe("field, address, pet or life event: must be true"),
     }),
   ]),
   annotations: { ...WRITES, title: "Monica contact details" },
@@ -79,6 +89,7 @@ export const contactInfoTool = tool({
         return { contact: c.name ? c : { id: c.id }, tags: (tags ?? []).map((t: any) => t.name) };
       }
     }
+    if (input.kind === "pet" || input.kind === "life_event") return petsAndLifeEvents(ctx, input);
     const path = input.kind === "field" ? "contactfields" : "addresses";
     const fmt: (x: any) => Record<string, unknown> = input.kind === "field" ? f.field : f.address;
     switch (input.action) {
@@ -112,6 +123,53 @@ export const contactInfoTool = tool({
     }
   },
 });
+
+export function lifeEventDate(v: string) {
+  const [y, m, d] = v.split("-");
+  return { happened_at: `${y}-${m ?? "01"}-${d ?? "01"}`, happened_at_month_unknown: !m, happened_at_day_unknown: !d };
+}
+
+async function petsAndLifeEvents(ctx: Ctx, input: any) {
+  const m = ctx.monica;
+  const pet = input.kind === "pet";
+  const path = pet ? "pets" : "lifeevents";
+  const fmt = pet ? f.pet : f.lifeEvent;
+  const typeId = (ref: string) => (pet ? fixedId(PET_CATEGORIES, "pet type", ref) : fixedId(LIFE_EVENT_TYPES, "life event type", ref));
+  switch (input.action) {
+    case "list": {
+      const c = await ctx.resolve.contact(input.contact);
+      // Monica lists life events for the whole account only
+      const items = pet ? await m.list(`/contacts/${c.id}/pets`) : (await m.list("/lifeevents")).filter((x: any) => x.contact?.id === c.id);
+      return { contact: c.name ? c : { id: c.id }, [pet ? "pets" : "life_events"]: items.map(fmt) };
+    }
+    case "add": {
+      if (!input.type) throw new Error(`${input.kind}: give its type`);
+      const c = await ctx.resolve.contact(input.contact);
+      if (pet) return fmt((await m.req("POST", "/pets", { contact_id: c.id, pet_category_id: typeId(input.type), name: input.name ?? null })).data);
+      const body = { contact_id: c.id, life_event_type_id: typeId(input.type), name: input.name ?? null, note: input.note ?? null, has_reminder: false, ...lifeEventDate(input.date ?? today()) };
+      return fmt((await m.req("POST", "/lifeevents", body)).data);
+    }
+    case "update": {
+      const cur = (await m.req("GET", `/${path}/${input.id}`)).data;
+      if (pet) {
+        const body = { contact_id: cur.contact.id, pet_category_id: input.type ? typeId(input.type) : cur.pet_category.id, name: input.name ?? cur.name };
+        return fmt((await m.req("PUT", `/pets/${input.id}`, body)).data);
+      }
+      const body = {
+        life_event_type_id: input.type ? typeId(input.type) : cur.life_event_type.id,
+        happened_at: input.date ? lifeEventDate(input.date).happened_at : f.day(cur.happened_at),
+        name: input.name ?? cur.name,
+        note: input.note !== undefined ? input.note : cur.note,
+      };
+      return fmt((await m.req("PUT", `/lifeevents/${input.id}`, body)).data);
+    }
+    case "remove": {
+      if (!input.id || input.confirm !== true) throw new Error(`${input.kind}: give its id and confirm: true`);
+      await m.req("DELETE", `/${path}/${input.id}`);
+      return { removed: input.kind, id: input.id };
+    }
+  }
+}
 
 async function addressBody(ctx: any, base: Record<string, any>, input: any) {
   const body = { ...base };
@@ -204,14 +262,17 @@ export const notesTool = tool({
   },
 });
 
+const Emotions = z.array(z.string().min(1)).min(1).describe("How it felt: emotion names, e.g. joy, happiness, excitement, love, relief");
+const emotionId = (name: string) => fixedId(EMOTIONS, "emotion", name);
+
 export const activitiesTool = tool({
   name: "monica_activities",
   description: [
     "Things done together with contacts (a coffee, a trip, a dinner).",
     "• list — a contact's activities, or the most recent across everyone.",
     "• get — one activity.",
-    "• create — log an activity with one or more contacts, a summary and a date (today by default), optionally typed (e.g. 'ate at a restaurant', 'went to a bar'; monica_reference kind=activity_types).",
-    "• update — change any of it; contacts, if given, replace the list.",
+    "• create — log an activity with one or more contacts, a summary and a date (today by default), optionally typed (e.g. 'ate at a restaurant', 'went to a bar'; monica_reference kind=activity_types) and how it felt (emotions by name, e.g. joy, excitement, relief; an unknown name lists the choices).",
+    "• update — change any of it; contacts or emotions, if given, replace the list (Monica can't clear emotions).",
     "• delete — remove an activity (confirm: true).",
   ].join(" "),
   input: z.discriminatedUnion("action", [
@@ -224,6 +285,7 @@ export const activitiesTool = tool({
       date: Day.optional().describe("YYYY-MM-DD; today by default"),
       type: z.string().optional().describe("An activity type name"),
       description: z.string().max(100000).optional(),
+      emotions: Emotions.optional(),
     }),
     z.object({
       action: z.literal("update"),
@@ -233,6 +295,7 @@ export const activitiesTool = tool({
       date: Day.optional(),
       type: z.string().nullable().optional(),
       description: z.string().max(100000).nullable().optional(),
+      emotions: Emotions.optional(),
     }),
     z.object({ action: z.literal("delete"), id: Id("activity"), confirm: Confirm }),
   ]),
@@ -252,6 +315,7 @@ export const activitiesTool = tool({
         const people = await ctx.resolve.contacts(input.contacts);
         const body: Record<string, any> = { summary: input.summary, description: input.description ?? null, happened_at: input.date ?? today(), contacts: people.map((p) => p.id) };
         if (input.type) body.activity_type_id = (await ctx.resolve.activityType(input.type)).id;
+        if (input.emotions) body.emotions = input.emotions.map(emotionId);
         return f.activity((await m.req("POST", "/activities", body)).data);
       }
       case "update": {
@@ -263,6 +327,8 @@ export const activitiesTool = tool({
           contacts: input.contacts ? (await ctx.resolve.contacts(input.contacts)).map((p) => p.id) : (cur.attendees?.contacts ?? []).map((c: any) => c.id),
           activity_type_id: input.type === undefined ? cur.activity_type?.id ?? null : input.type === null ? null : (await ctx.resolve.activityType(input.type)).id,
         };
+        // left out, Monica keeps the activity's emotions
+        if (input.emotions) body.emotions = input.emotions.map(emotionId);
         return f.activity((await m.req("PUT", `/activities/${input.id}`, body)).data);
       }
       case "delete":
